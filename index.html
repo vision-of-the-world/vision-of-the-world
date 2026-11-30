@@ -2,32 +2,105 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
   <title>Vision of the World</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: white; margin: 0; padding: 16px; text-align: center; }
-    h1 { font-size: 1.5rem; }
-    #status { background: #1e293b; padding: 12px; border-radius: 12px; }
-    #wrap { position: relative; max-width: 480px; margin: 16px auto; background: #1e293b; border-radius: 16px; overflow: hidden; aspect-ratio: 3/4; }
-    video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    button { font-size: 1.1rem; font-weight: 700; border: 0; border-radius: 14px; padding: 16px; margin: 6px; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: white;
+      margin: 0;
+      padding: 16px;
+      text-align: center;
+      min-height: 100vh;
+    }
+    h1 { font-size: 1.6rem; margin: 8px 0 12px; }
+    #status {
+      background: #1e293b;
+      padding: 14px;
+      border-radius: 14px;
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+    }
+    #wrap {
+      position: relative;
+      max-width: 480px;
+      margin: 0 auto 16px;
+      background: #1e293b;
+      border-radius: 18px;
+      overflow: hidden;
+      aspect-ratio: 3/4;
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    #spoken {
+      font-size: 1.35rem;
+      font-weight: 700;
+      min-height: 2.2em;
+      margin: 12px 0;
+      color: #4ade80;
+    }
+    button {
+      font-size: 1.15rem;
+      font-weight: 700;
+      border: 0;
+      border-radius: 16px;
+      padding: 18px 20px;
+      margin: 8px 6px;
+      min-width: 150px;
+      cursor: pointer;
+    }
     #startBtn { background: #3b82f6; color: white; }
     #startBtn:disabled { background: #475569; }
     #voiceBtn { background: #22c55e; color: white; }
-    .note { color: #94a3b8; font-size: 0.8rem; max-width: 420px; margin: 16px auto; }
+    #voiceBtn.off { background: #64748b; }
+    .note {
+      color: #94a3b8;
+      font-size: 0.85rem;
+      max-width: 440px;
+      margin: 20px auto 10px;
+      line-height: 1.45;
+    }
+    .warning {
+      background: #7f1d1d;
+      color: #fecaca;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      max-width: 440px;
+      margin: 0 auto 16px;
+    }
   </style>
 </head>
 <body>
   <h1>Vision of the World</h1>
-  <p id="status">Loading AI model…</p>
+
+  <div class="warning">
+    Assistive tool only. Not a replacement for a white cane, guide dog, or mobility training.
+  </div>
+
+  <p id="status">Loading AI model… Please wait.</p>
+
   <div id="wrap">
     <video id="video" playsinline muted></video>
     <canvas id="canvas"></canvas>
   </div>
-  <p id="spoken">Objects will appear here</p>
+
+  <p id="spoken">Objects will be announced here</p>
+
   <button id="startBtn" disabled>Start Camera</button>
   <button id="voiceBtn">Voice: ON</button>
-  <p class="note">Assistive tool only. Not a replacement for a white cane, guide dog, or mobility training.</p>
+
+  <p class="note">
+    Point your phone forward. The app will detect objects and speak them.
+    Works best in good lighting. Keep the phone steady.
+  </p>
 
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
@@ -46,73 +119,145 @@
     let lastSpoken = '';
     let lastTime = 0;
 
+    // Higher priority objects for navigation safety
+    const priority = {
+      person: 10,
+      car: 9,
+      truck: 9,
+      bus: 9,
+      motorcycle: 8,
+      bicycle: 8,
+      dog: 7,
+      cat: 6,
+      chair: 5,
+      couch: 5,
+      bench: 5,
+      'potted plant': 4,
+      bottle: 3,
+      cup: 2
+    };
+
     cocoSsd.load().then((m) => {
       model = m;
-      statusEl.textContent = 'AI ready. Tap Start Camera.';
+      statusEl.textContent = 'AI ready. Tap “Start Camera” and allow access.';
       startBtn.disabled = false;
     }).catch(() => {
-      statusEl.textContent = 'Could not load AI model. Check your connection.';
+      statusEl.textContent = 'Could not load AI model. Check your internet connection and refresh.';
     });
 
     startBtn.addEventListener('click', async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
         video.srcObject = stream;
         await video.play();
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
-        statusEl.textContent = 'Camera active – detecting…';
+        statusEl.textContent = 'Camera active – detecting objects…';
         startBtn.disabled = true;
         running = true;
         detectLoop();
       } catch (err) {
-        statusEl.textContent = 'Camera access denied or not available.';
+        statusEl.textContent = 'Camera access denied or not available. Please allow camera permission.';
         console.error(err);
       }
     });
 
     async function detectLoop() {
       if (!running || !model) return;
+
       const predictions = await model.detect(video);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Draw boxes
       predictions.forEach((pred) => {
-        if (pred.score < 0.55) return;
+        if (pred.score < 0.5) return;
         const [x, y, width, height] = pred.bbox;
         ctx.strokeStyle = '#22c55e';
         ctx.lineWidth = 3;
         ctx.strokeRect(x, y, width, height);
         ctx.fillStyle = '#22c55e';
         ctx.font = '16px system-ui';
-        ctx.fillText(pred.class + ' ' + Math.round(pred.score * 100) + '%', x, y > 20 ? y - 8 : y + 20);
+        ctx.fillText(
+          pred.class + ' ' + Math.round(pred.score * 100) + '%',
+          x,
+          y > 20 ? y - 8 : y + 20
+        );
       });
-      speakDetections(predictions);
+
+      speakBest(predictions);
       requestAnimationFrame(detectLoop);
     }
 
-    function speakDetections(predictions) {
+    function getPosition(bbox) {
+      const centerX = bbox[0] + bbox[2] / 2;
+      const ratio = centerX / canvas.width;
+      if (ratio < 0.33) return 'on the left';
+      if (ratio > 0.66) return 'on the right';
+      return 'in the center';
+    }
+
+    function getSize(bbox) {
+      const area = bbox[2] * bbox[3];
+      const frameArea = canvas.width * canvas.height;
+      const ratio = area / frameArea;
+      if (ratio > 0.25) return 'close';
+      if (ratio > 0.08) return 'nearby';
+      return '';
+    }
+
+    function speakBest(predictions) {
       if (!voiceOn || predictions.length === 0) return;
+
       const now = Date.now();
-      if (now - lastTime < 2500) return;
-      const top = predictions
-        .filter((p) => p.score > 0.6)
-        .sort((a, b) => (b.bbox[2] * b.bbox[3]) - (a.bbox[2] * a.bbox[3]))[0];
-      if (!top || top.class === lastSpoken) return;
-      lastSpoken = top.class;
+      if (now - lastTime < 2200) return; // cooldown
+
+      // Filter and score
+      const candidates = predictions
+        .filter(p => p.score >= 0.55)
+        .map(p => {
+          const pri = priority[p.class] || 1;
+          const sizeScore = (p.bbox[2] * p.bbox[3]) / (canvas.width * canvas.height);
+          return { ...p, scoreTotal: pri * 10 + sizeScore * 20 + p.score };
+        })
+        .sort((a, b) => b.scoreTotal - a.scoreTotal);
+
+      if (candidates.length === 0) return;
+
+      const best = candidates[0];
+      const position = getPosition(best.bbox);
+      const size = getSize(best.bbox);
+
+      let phrase = best.class;
+      if (size) phrase = size + ' ' + phrase;
+      phrase += ' ' + position;
+
+      // Avoid repeating the exact same phrase too soon
+      if (phrase === lastSpoken) return;
+
+      lastSpoken = phrase;
       lastTime = now;
-      spokenEl.textContent = top.class;
-      const utterance = new SpeechSynthesisUtterance(top.class);
-      utterance.rate = 1.0;
+      spokenEl.textContent = phrase;
+
+      // Speak
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.rate = 1.05;
       utterance.lang = 'en-US';
       speechSynthesis.cancel();
       speechSynthesis.speak(utterance);
+
+      // Vibration (if supported)
+      if (navigator.vibrate) {
+        navigator.vibrate(120);
+      }
     }
 
     voiceBtn.addEventListener('click', () => {
       voiceOn = !voiceOn;
       voiceBtn.textContent = voiceOn ? 'Voice: ON' : 'Voice: OFF';
+      voiceBtn.classList.toggle('off', !voiceOn);
       if (!voiceOn) speechSynthesis.cancel();
     });
   </script>
